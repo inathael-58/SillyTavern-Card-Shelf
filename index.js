@@ -17,6 +17,7 @@
  * proxy only as a fallback.
  */
 
+import { copyText } from './copy-text.js';
 import { createDiagnostics } from './diagnostics.js';
 import { installThemePalette } from './theme-palette.js';
 import {
@@ -256,32 +257,6 @@ function explainReach(err, site = 'เว็บ') {
         }
     }
     return [...new Set(tips)];
-}
-
-// ---------------------------------------------------------------- copying a link
-//
-// The clipboard API only exists on https or localhost; SillyTavern opened as
-// http://192.168.x.x on a phone falls back to the old copy command.
-
-async function copyText(text) {
-    try {
-        if (window.isSecureContext && navigator.clipboard?.writeText) {
-            await navigator.clipboard.writeText(text);
-            return true;
-        }
-    } catch { /* fall back below */ }
-    const ta = document.createElement('textarea');
-    ta.value = text;
-    ta.setAttribute('readonly', '');
-    ta.style.cssText = 'position:fixed;top:0;left:0;opacity:0;font-size:16px;';
-    document.body.append(ta);
-    ta.focus();
-    ta.select();
-    ta.setSelectionRange(0, text.length);
-    let ok = false;
-    try { ok = document.execCommand('copy'); } catch { ok = false; }
-    ta.remove();
-    return ok;
 }
 
 // ---------------------------------------------------------------- the window
@@ -1255,7 +1230,7 @@ function registerCommand() {
 
 const BASE_URL = new URL('.', import.meta.url);
 /** Every file of the extension, so a hard refresh can replace all of them in the browser cache. */
-const FILES = ['index.js', 'lib.js', 'diagnostics.js', 'theme-palette.js', 'style.css', 'manifest.json'];
+const FILES = ['index.js', 'lib.js', 'copy-text.js', 'diagnostics.js', 'theme-palette.js', 'style.css', 'manifest.json'];
 
 // Extensions > Card Shelf > Diagnose (and /shelf-debug): opens the shelf, measures it, reports.
 const DIAG = createDiagnostics({
