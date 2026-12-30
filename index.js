@@ -70,15 +70,18 @@ function settings() {
         delete s.sorts.ranking;
     }
     for (const [k, v] of Object.entries(DEFAULT_SORTS)) if (!s.sorts[k]) s.sorts[k] = v;
+    const hadLegacyCatSetting = Object.hasOwn(s, 'datacatCat');
+    delete s.datacatCat;
     delete s.pages; // 2.0's frame buttons
     s.jtab = LIST_ALIASES[s.jtab] ?? s.jtab;
     if (!LISTS.some(l => l[0] === s.jtab)) s.jtab = DEFAULTS.jtab;
     const enabled = shownSources(s.shown);
-    if (!enabled.includes(s.tab)) {
+    const needsTabMigration = !enabled.includes(s.tab);
+    if (needsTabMigration) {
         s.tab = enabled[0] ?? DEFAULTS.tab;
         s.shown[s.tab] = true;
-        saveSettings();
     }
+    if (needsTabMigration || hadLegacyCatSetting) saveSettings();
     return s;
 }
 const saveSettings = () => ctx().saveSettingsDebounced();
@@ -363,7 +366,7 @@ function renderBar() {
 }
 
 /** A short message under the tabs. */
-function note(html, ms) {
+function note(html, ms = 6000) {
     const el = ui.root?.querySelector('.cs_note');
     if (!el) return;
     el.innerHTML = html;
