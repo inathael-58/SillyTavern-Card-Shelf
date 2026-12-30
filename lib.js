@@ -4,7 +4,6 @@
  *  - JanitorAI, Chub and RisuRealm list JSON → one plain shape the list tabs draw
  *  - SOURCES: what each list tab shows, where it reads, how its bots are imported
  *  - which way a request goes (SillyTavern's proxy, your proxy, direct)
- *  - where Datacat's window sits inside the Card Shelf window
  */
 
 // ---------------------------------------------------------------- JanitorAI
@@ -563,8 +562,8 @@ function hashString(s) {
 
 // ---------------------------------------------------------------- sources
 //
-// Each list tab is one source. `importer` is how a bot gets into SillyTavern:
-//   datacat — copy the link, Datacat builds and imports the card (JanitorAI hides its definitions)
+// Each list tab is one source. `importer` describes the available action:
+//   link    — copy the link or open the bot on its site
 //   st-url  — SillyTavern's own "Import from URL" (/api/content/importURL)
 //   charx   — download the .charx and hand it to SillyTavern's character import
 
@@ -587,7 +586,7 @@ export const SOURCES = Object.freeze({
         listUrl: listUrl,
         normalize: normalizeList,
         siteUrl: siteUrl,
-        importer: 'datacat',
+        importer: 'link',
     },
     chub: {
         id: 'chub',
@@ -709,22 +708,4 @@ export function routeOrder(setting, customTemplate = '') {
         case 'custom': return custom.length ? custom : ['st'];
         default: return ['st', ...custom, 'direct'];
     }
-}
-
-// ---------------------------------------------------------------- Datacat window
-
-/**
- * Where Datacat's window should sit: the Card Shelf area below the tabs, in whole pixels,
- * never outside the screen. Returns null when there's nothing to show it in.
- */
-export function dockBox(rect, viewport) {
-    if (!rect || !viewport) return null;
-    const left = Math.max(0, Math.round(rect.left));
-    const top = Math.max(0, Math.round(rect.top));
-    const right = Math.min(viewport.width, Math.round(rect.left + rect.width));
-    const bottom = Math.min(viewport.height, Math.round(rect.top + rect.height));
-    const width = right - left;
-    const height = bottom - top;
-    if (width < 40 || height < 40) return null;
-    return { left, top, width, height };
 }

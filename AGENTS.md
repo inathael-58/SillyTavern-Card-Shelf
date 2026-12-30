@@ -1,12 +1,12 @@
 # Card Shelf — handoff for coding agents
 
-Repo `inathael-58/SillyTavern-Card-Shelf` (public) · SillyTavern extension · version **2.3.9** · default branch `main` · handoff written 2026-12-09.
+Repo `inathael-58/SillyTavern-Card-Shelf` (public) · SillyTavern extension · version **2.4.0** · default branch `main` · handoff written 2026-12-09.
 
 The README is the user guide (Thai). This file is for whoever changes the code.
 
 ## What it does
 
-One window with tabs to browse bot sites: Datacat, JanitorAI, Chub, RisuRealm. Chub/Risu cards import through ST's own Import-from-URL; JanitorAI hides card data, so it hands the link to the Datacat tab.
+One window with three tabs for browsing bots. JanitorAI offers link copying and opens the bot's page. Chub uses SillyTavern's Import from URL, and RisuRealm downloads and imports the .charx file.
 
 ## Where its data lives
 
@@ -14,19 +14,19 @@ No own database.
 
 ## Talks to
 
-`globalThis.CardShelf`. Listens to Datacat's `datacat-reskin:close-main-view` event.
+`globalThis.CardShelf`.
 
 ## Files
 
-- `README.md` (111 lines) — User guide (Thai).
+- `README.md` — User guide (Thai).
 - `diagnostics.js` (161 lines) — Shared file (same in every repo). Copy whole; never edit here only.
-- `index.js` (1353 lines) — Card Shelf — SillyTavern UI extension One window with tabs: Datacat, JanitorAI, Chub and RisuRealm. - JanitorAI lists Trending (24 hours and week), Popular and Latest;…
-- `lib.js` (730 lines) — Card Shelf — pure helpers (no DOM, no SillyTavern), so they can be tested in Node. - JanitorAI, Chub and RisuRealm list JSON → one plain shape the list tabs draw -…
+- `index.js` — Card Shelf UI and SillyTavern integration for JanitorAI, Chub and RisuRealm.
+- `lib.js` — Pure helpers for source lists and card imports.
 - `manifest.json` (13 lines) — ST extension manifest.
 - `package.json` (6 lines)
-- `style.css` (502 lines) — Card Shelf — kept light on purpose: no backdrop blur, no running animations.
+- `style.css` — Card Shelf styles. Keep them light for phones.
 - `test/charx.test.mjs` (132 lines) — tests
-- `test/lib.test.mjs` (84 lines) — tests
+- `test/lib.test.mjs` — tests
 - `test/png.test.mjs` (75 lines) — tests
 - `test/sources.test.mjs` (122 lines) — tests
 - `theme-palette.js` (247 lines) — Shared file (same in every repo). Copy whole; never edit here only.
@@ -43,6 +43,7 @@ No own database.
 
 ## Latest changes (newest first)
 
+- 2026-12-30 Remove the Datacat integration and migrate the saved opening tab to an enabled source (2.4.0)
 - 2026-11-17 Keep the docked Datacat window's rounded corners (2.3.9)
 - 2026-11-17 Inputs in the panels follow the palette, not ST's grey film
 - 2026-11-17 Readable text on accent fills; space between button icons and labels (2.3.8)

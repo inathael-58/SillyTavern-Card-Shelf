@@ -1,17 +1,12 @@
 /*
  * Card Shelf — SillyTavern UI extension
  *
- * One window with tabs: Datacat, JanitorAI, Chub and RisuRealm.
- *  - JanitorAI lists Trending (24 hours and week), Popular and Latest; tap a bot, "ส่งไป Datacat"
- *    copies its link and switches to the Datacat tab, where Datacat builds the card and imports
- *    it (JanitorAI hides its definitions, Datacat knows how to get them).
+ * One window with tabs: JanitorAI, Chub and RisuRealm.
+ *  - JanitorAI lists Trending (24 hours and week), Popular and Latest. Copy a bot's link
+ *    or open its page on JanitorAI.
  *  - Chub and RisuRealm publish their cards, so "นำเข้า" imports straight into SillyTavern:
  *    Chub through SillyTavern's own "Import from URL", RisuRealm by downloading the .charx
  *    (the only format it still serves for most cards) and handing it to SillyTavern's import.
- * Also lets you freeze or hide Datacat Browser's dancing top-bar cat.
- *
- * The Datacat tab is Datacat Browser's own window (its iframe and import bridge), placed
- * over the Card Shelf window; Card Shelf never talks to datacat.run itself.
  * JanitorAI can't be read from the browser directly (CORS), so its list goes through
  * SillyTavern's proxy. Chub and RisuRealm allow it, so they are read directly, with the
  * proxy only as a fallback.
@@ -21,19 +16,17 @@ import { copyText } from './copy-text.js';
 import { createDiagnostics } from './diagnostics.js';
 import { installThemePalette } from './theme-palette.js';
 import {
-    cardIconPath, cardTextChunks, charxExtras, DEFAULT_SORTS, pngWithText, zipRead, dockBox, JANITOR_API, megabytes, risuDownloadUrl, risuLoreToBook, risuRegexToST, routedUrl,
+    cardIconPath, cardTextChunks, charxExtras, DEFAULT_SORTS, pngWithText, zipRead, JANITOR_API, megabytes, risuDownloadUrl, risuLoreToBook, risuRegexToST, routedUrl,
     routeOrder, safeFileName, shortCount, dispositionName, SOURCE_IDS, SOURCES, usesRisuSyntax, zipLayout, zipOnly,
 } from './lib.js';
 
 const MODULE = 'card_shelf';
-const VERSION = '2.3.9'; // keep in sync with manifest.json
+const VERSION = '2.4.0'; // keep in sync with manifest.json
 const LOG = '[CardShelf]';
-const DATACAT_REPO = 'https://github.com/datacat-run/datacat-sillytavern-browser';
 
 const DEFAULTS = Object.freeze({
-    datacatCat: 'animated', // animated | still | hidden — Datacat Browser's top-bar cat
     topbar: true,           // our own icon in the top bar (a still icon, never animated)
-    tab: 'datacat',         // datacat | janitor | chub | risu — the tab Card Shelf opens on
+    tab: 'janitor',         // janitor | chub | risu — the tab Card Shelf opens on
     jtab: 'trending24',     // trending24 | trending | popular | latest — the JanitorAI list shown
     pick: { chub: 'trending', risu: 'trending' }, // the list shown in the other source tabs
     shown: { janitor: true, chub: true, risu: true }, // which source tabs are in the window
@@ -70,16 +63,25 @@ function settings() {
         for (const [k, v] of Object.entries(d.sorts)) if (s[src].sorts[k] === undefined || s[src].sorts[k] === null) s[src].sorts[k] = v;
         if (!SOURCES[src].lists.some(l => l[0] === s.pick[src])) s.pick[src] = SOURCES[src].lists[0][0];
     }
+    s.shown ??= structuredClone(DEFAULTS.shown);
     for (const src of SOURCE_IDS) if (typeof s.shown[src] !== 'boolean') s.shown[src] = true;
     if (s.sorts.ranking !== undefined) { // 2.1's "Ranking" is now "Popular"
         if (s.sorts.ranking !== 'popular') s.sorts.popular = s.sorts.ranking;
         delete s.sorts.ranking;
     }
     for (const [k, v] of Object.entries(DEFAULT_SORTS)) if (!s.sorts[k]) s.sorts[k] = v;
+    const hadLegacyCatSetting = Object.hasOwn(s, 'datacatCat');
+    delete s.datacatCat;
     delete s.pages; // 2.0's frame buttons
-    if (!isSource(s.tab)) s.tab = 'datacat';
     s.jtab = LIST_ALIASES[s.jtab] ?? s.jtab;
     if (!LISTS.some(l => l[0] === s.jtab)) s.jtab = DEFAULTS.jtab;
+    const enabled = shownSources(s.shown);
+    const needsTabMigration = !enabled.includes(s.tab);
+    if (needsTabMigration) {
+        s.tab = enabled[0] ?? DEFAULTS.tab;
+        s.shown[s.tab] = true;
+    }
+    if (needsTabMigration || hadLegacyCatSetting) saveSettings();
     return s;
 }
 const saveSettings = () => ctx().saveSettingsDebounced();
@@ -95,71 +97,10 @@ function setListOf(src, tab) {
     if (src === 'janitor') s.jtab = tab; else s.pick[src] = tab;
     saveSettings();
 }
-const shownSources = () => SOURCE_IDS.filter(src => settings().shown[src]);
-const datacatReady = () => typeof window.datacatOpenBrowser === 'function';
+const shownSources = (shown = settings().shown) => SOURCE_IDS.filter(src => shown[src]);
 
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const errText = e => String(e?.message ?? e);
-
-// ---------------------------------------------------------------- Datacat's cat
-//
-// Datacat Browser puts an animated GIF in the top bar. A playing GIF repaints its corner of
-// the top bar every frame, which some phones feel as stutter while a reply streams in.
-// "still" swaps the GIF for its first frame, "hidden" hides the button with CSS. Neither
-// removes Datacat's element, so Datacat's own watcher (which re-adds a missing button)
-// stays quiet. Datacat stays reachable from Card Shelf and the wand menu → Explore.
-
-const DC_IMG_SEL = '#datacat_browser_topbar_button img, #datacat_browser_wand img';
-
-function applyDatacatCat() {
-    const mode = settings().datacatCat;
-    document.body.classList.toggle('cs_dc_hidden', mode === 'hidden');
-    for (const img of document.querySelectorAll(DC_IMG_SEL)) {
-        if (mode === 'still') freezeImage(img); else thawImage(img);
-    }
-}
-
-function freezeImage(img) {
-    if (img.dataset.csFrozen || img.dataset.csWaiting) return;
-    const draw = () => {
-        delete img.dataset.csWaiting;
-        if (settings().datacatCat !== 'still' || img.dataset.csFrozen) return;
-        try {
-            const c = document.createElement('canvas');
-            c.width = img.naturalWidth;
-            c.height = img.naturalHeight;
-            c.getContext('2d').drawImage(img, 0, 0);
-            img.dataset.csOrig = img.src;
-            img.dataset.csFrozen = '1';
-            img.src = c.toDataURL('image/png');
-        } catch (e) { console.warn(LOG, 'could not freeze Datacat icon', e); }
-    };
-    if (img.complete && img.naturalWidth) draw();
-    else { img.dataset.csWaiting = '1'; img.addEventListener('load', draw, { once: true }); }
-}
-
-function thawImage(img) {
-    if (!img.dataset.csFrozen) return;
-    img.src = img.dataset.csOrig;
-    delete img.dataset.csFrozen;
-    delete img.dataset.csOrig;
-}
-
-/** Datacat may load after us: watch only the places it adds its buttons (no subtree). */
-function watchDatacat() {
-    let queued = false;
-    const again = () => {
-        if (queued) return;
-        queued = true;
-        requestAnimationFrame(() => { queued = false; applyDatacatCat(); });
-    };
-    const obs = new MutationObserver(again);
-    for (const id of ['top-settings-holder', 'top-bar', 'extensionsMenu']) {
-        const el = document.getElementById(id);
-        if (el) obs.observe(el, { childList: true });
-    }
-    for (const ms of [500, 2000, 6000]) setTimeout(again, ms);
-}
 
 // ---------------------------------------------------------------- reaching the sites
 //
@@ -264,9 +205,7 @@ function explainReach(err, site = 'เว็บ') {
 const ui = {
     root: null,
     open: false,
-    tab: 'datacat', // datacat or a source id
-    docked: false,
-    resize: null,
+    tab: DEFAULTS.tab,
     searches: Object.fromEntries(SOURCE_IDS.map(src => [src, ''])),
     lists: {},      // listKey() → { src, tab, search, items, page, pages, done, loading, error }
     apiWorked: {},  // src → the API address that answered (a default's alternate, if it had to)
@@ -301,13 +240,6 @@ function buildWindow() {
                 <button type="button" class="cs_jout"><i class="fa-solid fa-arrow-up-right-from-square"></i></button>
             </form>
             <div class="cs_body">
-                <div class="cs_dock"></div>
-                <div class="cs_nodc" hidden>
-                    <i class="fa-solid fa-cat"></i>
-                    <b>ยังไม่ได้ติดตั้ง Datacat SillyTavern Browser</b>
-                    <span>แท็บนี้ใช้หน้าต่างของ Datacat ในการสร้างการ์ดและนำเข้า ติดตั้งจาก Extensions → Install extension แล้ววาง</span>
-                    <code>${DATACAT_REPO}</code>
-                </div>
                 <div class="cs_list"></div>
                 <div class="cs_sheet" hidden></div>
             </div>
@@ -348,18 +280,14 @@ function buildWindow() {
         const item = card && allItems().find(i => itemKey(i) === card.dataset.key);
         if (item) openSheet(item);
     });
-    renderTabs();
     return root;
 }
 
-/** The tab buttons: Datacat, then each source that is switched on in the settings. */
+/** The tab buttons for sources switched on in the settings. */
 function renderTabs() {
     const nav = ui.root?.querySelector('.cs_tabs');
     if (!nav) return;
-    nav.innerHTML = [
-        '<button data-tab="datacat" role="tab" title="Datacat"><i class="fa-solid fa-cat"></i><span>Datacat</span></button>',
-        ...shownSources().map(src => `<button data-tab="${src}" role="tab" title="${esc(SOURCES[src].name)}"><i class="fa-solid ${SOURCES[src].icon}"></i><span>${esc(SOURCES[src].short)}</span></button>`),
-    ].join('');
+    nav.innerHTML = shownSources().map(src => `<button data-tab="${src}" role="tab" title="${esc(SOURCES[src].name)}"><i class="fa-solid ${SOURCES[src].icon}"></i><span>${esc(SOURCES[src].short)}</span></button>`).join('');
     for (const b of nav.querySelectorAll('button')) b.classList.toggle('cs_on', b.dataset.tab === ui.tab);
 }
 
@@ -369,7 +297,7 @@ function parseTarget(arg) {
     let tab, list;
     for (const w0 of words) {
         const w = TAB_ALIASES[w0] ?? w0;
-        if (w === 'datacat' || isSource(w)) { tab = w; continue; }
+        if (isSource(w)) { tab = w; continue; }
         const jl = LIST_ALIASES[w] ?? w;
         const src = tab && isSource(tab) ? tab : 'janitor';
         if (SOURCES[src].lists.some(l => l[0] === jl)) { tab = src; list = jl; }
@@ -398,7 +326,6 @@ function closeShelf() {
     if (!ui.open) return;
     DIAG.noteClose();
     ui.open = false;
-    undockDatacat();
     closeSheet();
     document.removeEventListener('keydown', onKey, true);
     ui.root.classList.remove('cs_in');
@@ -412,23 +339,17 @@ function onKey(e) {
 }
 
 function showTab(tab, { remember = false } = {}) {
-    // a source tab that was switched off falls back to Datacat
-    ui.tab = isSource(tab) && settings().shown[tab] ? tab : 'datacat';
-    if (remember) { settings().tab = ui.tab; saveSettings(); }
-    const root = ui.root;
-    renderTabs();
-    const list = isSource(ui.tab);
-    root.classList.toggle('cs_tab_list', list);
-    root.classList.toggle('cs_tab_datacat', !list);
-    root.dataset.src = list ? ui.tab : '';
-    if (list) {
-        undockDatacat();
-        renderBar();
-        renderList({ keep: true });
-    } else {
-        closeSheet();
-        dockDatacat();
+    const enabled = shownSources();
+    ui.tab = enabled.includes(tab) ? tab : enabled[0];
+    if (remember) {
+        settings().tab = ui.tab;
+        const tabSelect = document.getElementById('cs_set_tab');
+        if (tabSelect) tabSelect.value = ui.tab;
+        saveSettings();
     }
+    renderTabs();
+    renderBar();
+    renderList({ keep: true });
 }
 
 /** The list buttons, search hint and site button of the current source tab. */
@@ -444,18 +365,14 @@ function renderBar() {
     q('.cs_jout').title = `เปิดหน้านี้บนเว็บ ${src.name}`;
 }
 
-/** A short message under the tabs (never covered by Datacat's window). */
+/** A short message under the tabs. */
 function note(html, ms = 6000) {
     const el = ui.root?.querySelector('.cs_note');
     if (!el) return;
     el.innerHTML = html;
     el.hidden = false;
     clearTimeout(ui.noteTimer);
-    ui.noteTimer = setTimeout(() => {
-        el.hidden = true;
-        placeDock();
-    }, ms);
-    placeDock();
+    ui.noteTimer = setTimeout(() => { el.hidden = true; }, ms);
 }
 
 function setBusy(on) {
@@ -563,7 +480,6 @@ function updateMore(list) {
     const name = SOURCES[list.src].name;
     if (list.error) {
         const tips = list.error instanceof ReachError ? explainReach(list.error, name) : [esc(errText(list.error))];
-        const datacatHint = SOURCES[list.src].importer === 'datacat' ? '<small>เปิดบนเว็บแล้วคัดลอกลิงก์บอทจากตรงนั้น มาวางในแท็บ Datacat ได้เหมือนกัน</small>' : '';
         more.innerHTML = `
             <div class="cs_error">
                 <b><i class="fa-solid fa-triangle-exclamation"></i> อ่านรายชื่อจาก ${esc(name)} ไม่ได้</b>
@@ -572,7 +488,6 @@ function updateMore(list) {
                     <button class="menu_button cs_retry"><i class="fa-solid fa-rotate"></i> ลองใหม่</button>
                     <button class="menu_button cs_opensite"><i class="fa-solid fa-arrow-up-right-from-square"></i> เปิดบนเว็บ ${esc(name)}</button>
                 </div>
-                ${datacatHint}
             </div>`;
         more.querySelector('.cs_retry').addEventListener('click', () => { list.error = null; forgetRoutes(); updateMore(list); loadMore(listKey(list.src)); });
         more.querySelector('.cs_opensite').addEventListener('click', () => ui.root.querySelector('.cs_jout').click());
@@ -627,7 +542,6 @@ function openSheet(item) {
     const sheet = ui.root?.querySelector('.cs_sheet');
     if (!sheet) return;
     const src = SOURCES[item.src];
-    const viaDatacat = src.importer === 'datacat';
     sheet.hidden = false;
     sheet.innerHTML = `
         <div class="cs_sheetbar">
@@ -653,9 +567,7 @@ function openSheet(item) {
                 </div>
             </div>
             <div class="cs_actions">
-                ${viaDatacat
-        ? '<button class="menu_button cs_send"><i class="fa-solid fa-cat"></i> ส่งไป Datacat</button>'
-        : '<button class="menu_button cs_import"><i class="fa-solid fa-file-import"></i> นำเข้า</button>'}
+                ${src.importer === 'link' ? '' : '<button class="menu_button cs_import"><i class="fa-solid fa-file-import"></i> นำเข้า</button>'}
                 <button class="menu_button cs_copy"><i class="fa-regular fa-copy"></i> คัดลอกลิงก์</button>
                 <button class="menu_button cs_openpage"><i class="fa-solid fa-arrow-up-right-from-square"></i> เปิดใน ${esc(src.name)}</button>
             </div>
@@ -674,11 +586,6 @@ function openSheet(item) {
     q('.cs_copy').addEventListener('click', async () => {
         if (await copyText(item.url)) note(`<i class="fa-solid fa-check"></i> คัดลอกลิงก์ ${esc(item.name)} แล้ว`, 3000);
         else showLink();
-    });
-    q('.cs_send')?.addEventListener('click', async () => {
-        if (!(await copyText(item.url))) { showLink(); return; }
-        showTab('datacat', { remember: false });
-        note(`<i class="fa-regular fa-clipboard"></i> คัดลอกลิงก์ <b>${esc(item.name)}</b> แล้ว — วางลงในช่องของ Datacat ได้เลย`);
     });
     q('.cs_import')?.addEventListener('click', () => importItem(item, sheet));
 }
@@ -959,66 +866,6 @@ async function importItem(item, sheet) {
     }
 }
 
-// ---------------------------------------------------------------- Datacat inside the window
-//
-// Datacat Browser keeps its iframe in a fixed layer of its own (so the page inside never
-// reloads). Card Shelf asks Datacat to show that layer, then moves the layer over the empty
-// area of the Datacat tab with a body class and four CSS variables. Hiding goes through
-// Datacat's own "park" event. When Datacat finishes an import it closes its view and fires
-// datacat-reskin:close-main-view — Card Shelf closes with it, and the new chat is on screen.
-
-function placeDock() {
-    if (!ui.docked || !ui.root) return;
-    const dock = ui.root.querySelector('.cs_dock');
-    const box = dockBox(dock.getBoundingClientRect(), { width: window.innerWidth, height: window.innerHeight });
-    const st = document.body.style;
-    if (!box) return;
-    st.setProperty('--cs-dock-left', `${box.left}px`);
-    st.setProperty('--cs-dock-top', `${box.top}px`);
-    st.setProperty('--cs-dock-width', `${box.width}px`);
-    st.setProperty('--cs-dock-height', `${box.height}px`);
-}
-
-function dockDatacat() {
-    const missing = !datacatReady();
-    ui.root.querySelector('.cs_nodc').hidden = !missing;
-    ui.root.querySelector('.cs_dock').hidden = missing;
-    if (missing) return;
-    ui.docked = true;
-    placeDock();
-    document.body.classList.add('cs_dc_docked');
-    try {
-        window.datacatOpenBrowser();
-    } catch (e) {
-        console.warn(LOG, 'Datacat did not open', e);
-    }
-    if (!ui.resize) {
-        const dock = ui.root.querySelector('.cs_dock');
-        ui.resize = new ResizeObserver(() => placeDock());
-        ui.resize.observe(dock);
-        window.addEventListener('resize', placeDock);
-    }
-}
-
-function undockDatacat() {
-    if (!ui.docked) return;
-    ui.docked = false;
-    window.dispatchEvent(new Event('datacat-browser:park-main-view'));
-    document.body.classList.remove('cs_dc_docked');
-    ui.resize?.disconnect();
-    ui.resize = null;
-    window.removeEventListener('resize', placeDock);
-}
-
-// Datacat closed its own view: after an import (the chat is open now) or its close button.
-window.addEventListener('datacat-reskin:close-main-view', () => {
-    if (!ui.open || ui.tab !== 'datacat') return;
-    ui.docked = false; // already hidden by Datacat
-    document.body.classList.remove('cs_dc_docked');
-    if (settings().closeAfterImport) closeShelf();
-    else showTab('datacat');
-});
-
 // ---------------------------------------------------------------- launchers & settings
 
 function renderTopbar() {
@@ -1030,7 +877,7 @@ function renderTopbar() {
     el = document.createElement('div');
     el.id = 'cs_topbar';
     el.className = 'drawer';
-    el.innerHTML = '<div class="drawer-toggle"><div class="drawer-icon fa-regular fa-compass interactable cs_ticon" title="Card Shelf — Datacat / JanitorAI / Chub / RisuRealm" tabindex="0"></div></div>';
+    el.innerHTML = '<div class="drawer-toggle"><div class="drawer-icon fa-regular fa-compass interactable cs_ticon" title="Card Shelf — JanitorAI / Chub / RisuRealm" tabindex="0"></div></div>';
     const before = document.getElementById('rightNavHolder');
     if (before?.parentElement === holder) holder.insertBefore(el, before); else holder.append(el);
     el.addEventListener('click', e => { e.stopPropagation(); ui.open ? closeShelf() : openShelf(); });
@@ -1053,9 +900,8 @@ function renderSettingsPanel() {
     const host = document.getElementById('extensions_settings2') ?? document.getElementById('extensions_settings');
     if (!host || document.getElementById('cs_settings')) return;
     const s = settings();
-    const radio = (value, label) => `<label class="checkbox_label"><input type="radio" name="cs_datacatCat" value="${value}"${s.datacatCat === value ? ' checked' : ''}> ${label}</label>`;
     const how = {
-        datacat: 'ส่งลิงก์ให้ Datacat สร้างการ์ด',
+        link: 'คัดลอกลิงก์หรือเปิดบนเว็บ',
         'st-url': 'นำเข้าตรงด้วยระบบของ SillyTavern',
         charx: 'ดาวน์โหลดไฟล์ .charx แล้วนำเข้าด้วยระบบของ SillyTavern',
     };
@@ -1078,24 +924,12 @@ function renderSettingsPanel() {
                 <label class="checkbox_label"><input type="checkbox" id="cs_set_topbar"> ไอคอนเข็มทิศบนแถบด้านบน (ไอคอนนิ่ง ไม่มีแอนิเมชัน)</label>
                 <h4 class="cs_sethead">แท็บ</h4>
                 ${SOURCE_IDS.map(src => `<label class="checkbox_label"><input type="checkbox" data-shown="${src}"> ${esc(SOURCES[src].name)} <small>— ${how[SOURCES[src].importer]}</small></label>`).join('')}
+                <small class="cs_setnote">เปิดไว้อย่างน้อย 1 แท็บ</small>
                 <label class="cs_field">เปิดมาที่แท็บ
-                    <select id="cs_set_tab" class="text_pole">
-                        <option value="datacat">Datacat</option>
-                        ${SOURCE_IDS.map(src => `<option value="${src}">${esc(SOURCES[src].name)}</option>`).join('')}
-                    </select>
+                    <select id="cs_set_tab" class="text_pole"></select>
                 </label>
                 <label class="checkbox_label"><input type="checkbox" id="cs_set_close"> ปิด Card Shelf เมื่อนำเข้าเสร็จและเปิดแชทแล้ว</label>
                 <label class="checkbox_label"><input type="checkbox" id="cs_set_nsfw"> แสดงบอท NSFW ในรายชื่อ</label>
-                <small id="cs_set_nodc" class="cs_setnote cs_warn" hidden>ยังไม่พบ Datacat SillyTavern Browser — แท็บ Datacat (และปุ่มส่งไป Datacat ของ JanitorAI) ต้องใช้ส่วนขยายนี้: <code>${DATACAT_REPO}</code></small>
-
-                <h4 class="cs_sethead">แมว Datacat บนแถบด้านบน</h4>
-                <div class="cs_radios">
-                    ${radio('animated', 'เต้นตามปกติ')}
-                    ${radio('still', 'หยุดนิ่ง (เป็นรูปนิ่ง กดเปิดได้เหมือนเดิม)')}
-                    ${radio('hidden', 'ซ่อน (เปิด Datacat จาก Card Shelf หรือเมนูไม้กายสิทธิ์ → Explore)')}
-                </div>
-                <small class="cs_setnote">ถ้าจอกระตุกตอนบอทตอบ ลอง “หยุดนิ่ง” หรือ “ซ่อน”</small>
-
                 <details class="cs_adv">
                     <summary>การเชื่อมต่อ (JanitorAI / Chub / RisuRealm)</summary>
                     <small class="cs_setnote">JanitorAI ต้องอ่านผ่านพร็อกซีของ SillyTavern: ใน <code>config.yaml</code> ตั้ง <code>enableCorsProxy: true</code> แล้วรีสตาร์ท SillyTavern · Chub กับ RisuRealm อ่านตรงได้ ใช้พร็อกซีเป็นทางสำรองเท่านั้น</small>
@@ -1126,23 +960,31 @@ function renderSettingsPanel() {
     DIAG.mount($('cs_set_open').parentElement);
     $('cs_set_topbar').checked = !!s.topbar;
     $('cs_set_topbar').addEventListener('change', e => { s.topbar = e.target.checked; saveSettings(); renderTopbar(); });
-    for (const inp of all('[data-shown]')) {
-        inp.checked = !!s.shown[inp.dataset.shown];
-        inp.addEventListener('change', e => {
-            s.shown[inp.dataset.shown] = e.target.checked;
+    const tabInputs = all('[data-shown]');
+    const tabSelect = $('cs_set_tab');
+    const fillTabs = () => {
+        const enabled = shownSources();
+        for (const inp of tabInputs) {
+            inp.checked = enabled.includes(inp.dataset.shown);
+            inp.disabled = inp.checked && enabled.length === 1;
+        }
+        tabSelect.innerHTML = enabled.map(src => `<option value="${src}">${esc(SOURCES[src].name)}</option>`).join('');
+        tabSelect.value = s.tab;
+    };
+    fillTabs();
+    for (const inp of tabInputs) {
+        inp.addEventListener('change', () => {
+            s.shown[inp.dataset.shown] = inp.checked;
+            fillTabs();
             saveSettings();
-            if (ui.root) showTab(ui.tab);
+            if (ui.open) showTab(ui.tab);
         });
     }
-    $('cs_set_tab').value = s.tab;
-    $('cs_set_tab').addEventListener('change', e => { s.tab = e.target.value; saveSettings(); });
+    tabSelect.addEventListener('change', () => { s.tab = tabSelect.value; saveSettings(); });
     $('cs_set_close').checked = !!s.closeAfterImport;
     $('cs_set_close').addEventListener('change', e => { s.closeAfterImport = e.target.checked; saveSettings(); });
     $('cs_set_nsfw').checked = !!s.nsfw;
     $('cs_set_nsfw').addEventListener('change', e => { s.nsfw = e.target.checked; saveSettings(); });
-    for (const r of document.querySelectorAll('input[name="cs_datacatCat"]')) {
-        r.addEventListener('change', e => { if (e.target.checked) { s.datacatCat = e.target.value; saveSettings(); applyDatacatCat(); } });
-    }
     const fillAdv = () => {
         $('cs_set_route').value = s.route;
         $('cs_set_proxy').value = s.proxy;
@@ -1185,7 +1027,7 @@ function renderSettingsPanel() {
         out.innerHTML = '<i class="fa-solid fa-circle-notch fa-spin"></i> กำลังทดสอบ…';
         forgetRoutes();
         ui.apiWorked = {};
-        const lines = await Promise.all(SOURCE_IDS.filter(src => s.shown[src]).map(async src => {
+        const lines = await Promise.all(shownSources().map(async src => {
             const name = esc(SOURCES[src].name);
             try {
                 const r = await fetchPage(src, { tab: listOf(src), page: 1, search: '' });
@@ -1198,10 +1040,8 @@ function renderSettingsPanel() {
                 return `<li><span class="cs_bad">${name}: ต่อไม่ได้</span><ul>${tips.map(t => `<li>${t}</li>`).join('')}</ul></li>`;
             }
         }));
-        out.innerHTML = lines.length ? `<ul>${lines.join('')}</ul>` : 'ไม่ได้เปิดแท็บไหนไว้';
+        out.innerHTML = `<ul>${lines.join('')}</ul>`;
     });
-    // Datacat loads with its own order; check once things have settled.
-    setTimeout(() => { $('cs_set_nodc').hidden = datacatReady(); }, 3000);
 }
 
 function registerCommand() {
@@ -1213,7 +1053,7 @@ function registerCommand() {
                 name: 'shelf',
                 aliases: ['janitor'],
                 callback: run,
-                helpString: 'เปิด Card Shelf — ใส่ต่อท้ายได้: datacat, janitor, chub, risu, trending24, trending, popular, latest, chub downloads, risu latest …',
+                helpString: 'เปิด Card Shelf — ใส่ต่อท้ายได้: janitor, chub, risu, trending24, trending, popular, latest, chub downloads, risu latest …',
             }));
         } else {
             c.registerSlashCommand?.('shelf', run, ['janitor'], 'เปิด Card Shelf', true, true);
@@ -1317,8 +1157,6 @@ jQuery(() => {
         renderTopbar();
         addWandItem();
         registerCommand();
-        applyDatacatCat();
-        watchDatacat();
         setTimeout(() => { renderTopbar(); addWandItem(); }, 1500);
         globalThis.CardShelf = { open: openShelf, close: closeShelf, version: VERSION };
         console.log(LOG, `v${VERSION} ready`);
