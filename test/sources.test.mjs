@@ -5,13 +5,13 @@ import {
     parseCount, risuDownloadUrl, risuListUrl, risuSiteUrl, safeFileName, SOURCE_IDS, SOURCES,
 } from '../lib.js';
 
-test('every source has lists, sorts for each list, and an importer', () => {
+test('every source has lists, sorts for each list, and the expected importer', () => {
     assert.deepEqual(SOURCE_IDS, ['janitor', 'chub', 'risu']);
+    assert.deepEqual(SOURCE_IDS.map(id => SOURCES[id].importer), ['link', 'st-url', 'charx']);
     for (const id of SOURCE_IDS) {
         const s = SOURCES[id];
         assert.ok(s.lists.length >= 3, id);
         for (const [list] of s.lists) assert.ok(list in s.sorts, `${id}.${list}`);
-        assert.ok(['datacat', 'st-url', 'charx'].includes(s.importer), id);
         assert.equal(typeof s.listUrl, 'function');
         assert.equal(typeof s.normalize, 'function');
     }

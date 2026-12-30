@@ -3,8 +3,7 @@
 /* One visual system. Shape lock: the window 16, cards and boxes 12, small controls 8,
    tags, tabs and badges round. States come from theme-palette.js (--cs-p-*): text states
    use the 4.5:1 shades from its `colors` option, borders and fills the 3:1 ones. Each
-   falls back to the old fixed color if the palette could not run. :root too, because the
-   Datacat window docked into the shelf lives outside .cs_root and uses the panel radius. */
+   falls back to the old fixed color if the palette could not run. */
 :root, .cs_root, .cs_settings {
     --cs-r-pill: 999px;
     --cs-r-panel: 16px;
@@ -16,27 +15,6 @@
     --cs-bad-text: var(--cs-p-bad-text, #ff6369);
     --cs-warn-text: var(--cs-p-warn-text, #f2a541);
 }
-
-/* ---------------------------------------------------------------- Datacat's cat */
-
-body.cs_dc_hidden #datacat_browser_topbar_slot { display: none !important; }
-
-/* ---------------------------------------------------------------- Datacat inside the window
-   Datacat's own layer, moved over the Datacat tab. Doubled class to outrank Datacat's
-   (and Datacat Reskin's) !important positions. */
-
-body.cs_dc_docked .datacat-browser-stable-layer.datacat-browser-stable-layer {
-    top: var(--cs-dock-top) !important;
-    left: var(--cs-dock-left) !important;
-    width: var(--cs-dock-width) !important;
-    height: var(--cs-dock-height) !important;
-    right: auto !important;
-    bottom: auto !important;
-    max-width: none !important;
-    max-height: none !important;
-    border-radius: 0 0 var(--cs-r-panel) var(--cs-r-panel) !important;
-}
-body.cs_dc_docked .datacat-browser-stable-layer .datacat-browser-titlebar { display: none !important; }
 
 /* ---------------------------------------------------------------- window */
 
@@ -93,7 +71,6 @@ body.cs_dc_docked .datacat-browser-stable-layer .datacat-browser-titlebar { disp
 @media (max-width: 600px) {
     .cs_root { padding: 0; }
     .cs_panel { width: 100%; height: 100%; border-radius: 0; border: 0; }
-    body.cs_dc_docked .datacat-browser-stable-layer.datacat-browser-stable-layer { border-radius: 0 !important; }
 }
 
 .cs_root button:not(.menu_button) {
@@ -151,9 +128,8 @@ body.cs_dc_docked .datacat-browser-stable-layer .datacat-browser-titlebar { disp
 }
 .cs_tool:hover, .cs_tool:focus-visible { opacity: 1; background: var(--cs-card) !important; }
 
-/* list toolbar, search and list: only on the source tabs (JanitorAI, Chub, RisuRealm) */
-.cs_jbar, .cs_searchrow, .cs_list { display: none; }
-.cs_tab_list .cs_jbar {
+/* List toolbar and search */
+.cs_jbar {
     flex: 0 0 auto;
     display: flex;
     align-items: center;
@@ -162,7 +138,7 @@ body.cs_dc_docked .datacat-browser-stable-layer .datacat-browser-titlebar { disp
     overflow-x: auto;
     scrollbar-width: none;
 }
-.cs_tab_list .cs_jbar::-webkit-scrollbar { display: none; }
+.cs_jbar::-webkit-scrollbar { display: none; }
 .cs_jbar button {
     flex: 0 0 auto;
     display: inline-flex;
@@ -183,7 +159,7 @@ body.cs_dc_docked .datacat-browser-stable-layer .datacat-browser-titlebar { disp
 .cs_jbar button.cs_on i { color: var(--cs-accent); }
 
 @media (max-width: 420px) {
-    .cs_tab_list .cs_jbar { gap: 0; padding: 6px 6px; }
+    .cs_jbar { gap: 0; padding: 6px 6px; }
     .cs_jbar button { padding: 6px 9px !important; gap: 5px; }
 }
 .cs_searchrow .cs_spin[hidden] { display: none; }
@@ -199,7 +175,7 @@ body.cs_dc_docked .datacat-browser-stable-layer .datacat-browser-titlebar { disp
 }
 .cs_searchrow button:hover, .cs_searchrow button:focus-visible { opacity: 1; background: var(--cs-card) !important; }
 
-.cs_tab_list .cs_searchrow {
+.cs_searchrow {
     flex: 0 0 auto;
     display: flex;
     align-items: center;
@@ -240,10 +216,7 @@ body.cs_dc_docked .datacat-browser-stable-layer .datacat-browser-titlebar { disp
     display: flex;
     border-top: 1px solid var(--cs-line);
 }
-.cs_dock { flex: 1; }
-.cs_dock[hidden] { display: none; }
-.cs_tab_list .cs_dock, .cs_tab_list .cs_nodc { display: none; }
-.cs_tab_list .cs_list {
+.cs_list {
     display: block;
     flex: 1;
     overflow-y: auto;
@@ -251,22 +224,6 @@ body.cs_dc_docked .datacat-browser-stable-layer .datacat-browser-titlebar { disp
     padding: 12px 12px 20px;
 }
 .cs_listnote { color: var(--cs-dim); margin-bottom: 10px; }
-
-.cs_nodc {
-    flex: 1;
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    justify-content: center;
-    gap: 8px;
-    padding: 24px;
-    text-align: center;
-    color: var(--cs-dim);
-}
-.cs_nodc[hidden] { display: none; }
-.cs_nodc > i { font-size: 2.4em; color: var(--cs-accent); }
-.cs_nodc b { color: var(--cs-fg); }
-.cs_nodc code { overflow-wrap: anywhere; user-select: all; }
 
 /* ---------------------------------------------------------------- grid */
 
@@ -424,10 +381,8 @@ body.cs_dc_docked .datacat-browser-stable-layer .datacat-browser-titlebar { disp
 
 .cs_settings .cs_version { opacity: 0.6; font-weight: normal; }
 .cs_settings .cs_sethead { margin: 12px 0 4px; }
-.cs_settings .cs_radios { display: flex; flex-direction: column; gap: 2px; }
 .cs_settings .cs_setnote { display: block; opacity: 0.75; margin: 4px 0 8px; }
 .cs_settings .cs_setnote code { overflow-wrap: anywhere; }
-.cs_settings .cs_warn { opacity: 1; color: var(--cs-warn-text); }
 .cs_settings .cs_field { display: flex; flex-direction: column; gap: 4px; margin: 8px 0; }
 .cs_settings .cs_field .text_pole { margin: 0; }
 .cs_settings .cs_row { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0; }

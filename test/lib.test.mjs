@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { avatarUrl, dockBox, idFromLink, listUrl, normalizeList, routeOrder, routedUrl, shortCount, htmlToText, siteUrl } from '../lib.js';
+import { avatarUrl, idFromLink, listUrl, normalizeList, routeOrder, routedUrl, shortCount, htmlToText, siteUrl } from '../lib.js';
 
 test('list URL carries page, mode, sort, search and tags', () => {
     const u = new URL(listUrl({ sort: 'trending', page: 2, search: 'elf', nsfw: false, tags: ['Fantasy', 'Elf'] }));
@@ -73,12 +73,4 @@ test('text helpers', () => {
     assert.equal(shortCount(1234), '1.2k');
     assert.equal(shortCount(25000), '25k');
     assert.equal(shortCount(3_400_000), '3.4M');
-});
-
-test('Datacat window box stays on screen', () => {
-    const vp = { width: 400, height: 800 };
-    assert.deepEqual(dockBox({ left: 0.4, top: 100.6, width: 400, height: 700 }, vp), { left: 0, top: 101, width: 400, height: 699 });
-    assert.deepEqual(dockBox({ left: -20, top: 50, width: 500, height: 900 }, vp), { left: 0, top: 50, width: 400, height: 750 });
-    assert.equal(dockBox({ left: 0, top: 0, width: 0, height: 0 }, vp), null);
-    assert.equal(dockBox(null, vp), null);
 });
